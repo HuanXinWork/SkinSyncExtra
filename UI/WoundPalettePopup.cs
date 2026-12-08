@@ -187,12 +187,9 @@ namespace SkinSyncExtra
                     GUI.EndGroup();
                 }
             }
-            catch (ExitGUIException)
-            {
-                throw;
-            }
             catch (Exception ex)
             {
+                if (ex is ExitGUIException) throw;
                 ExtraLog.Warning($"DrawWoundPaletteOverlay 异常：{ex}");
                 CloseWoundPalette();
             }

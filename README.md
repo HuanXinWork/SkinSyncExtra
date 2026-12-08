@@ -1,6 +1,6 @@
 # SkinSyncExtra
 
-《Casualties: Unknown》（未知伤亡）的 [SkinSync](https://github.com/Bytechey/SkinSync) 独立视觉与台词扩展模组，当前版本 `1.0.0`。
+《Casualties: Unknown》（未知伤亡）的 [SkinSync](https://github.com/Bytechey/SkinSync) 独立视觉与台词扩展模组，当前版本 `1.0.1`。
 
 本模组硬依赖 `SkinSync >= 1.2.10`（GUID：`com.Bytechey.skinsync`），全程通过 Harmony 与反射注入 `SkinSyncMod.dll`，使用独立配置文件（`BepInEx/config/com.huanxin.skinsync.extra.cfg`），不修改或污染 `SkinSync` 主模组。
 

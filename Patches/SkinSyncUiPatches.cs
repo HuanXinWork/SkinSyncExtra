@@ -93,9 +93,10 @@ namespace SkinSyncExtra.Patches
             var ctrl = ExtraUiController.ForWindow(__instance);
             if (ctrl == null) return true;
 
-            // 先同步 Layout 阶段浮层开关快照并吞掉滚轮，保证开启/关闭切换帧内 Layout 与 Repaint 一致
+            // 先同步 Layout 阶段浮层开关快照并吞掉滚轮，保证开启/关闭切换帧内 Layout 与 Repaint 一致；
+            // 始终由本前缀接管绘制并返回 false，避免旧版 SkinSync (<=1.2.12) 原方法体内并列 catch 被 HarmonyX 2.9.0 DMD 重写后误吞 ExitGUIException。
             ctrl.BeginPaletteFrameSnapshot();
-            if (!ctrl.IsPaletteDrawActive) return true;
+            bool paletteActive = ctrl.IsPaletteDrawActive;
 
             try
             {
@@ -106,12 +107,13 @@ namespace SkinSyncExtra.Patches
                 SkinSyncUiBridge.DrawBorder(new Rect(0f, 0f, winW, winH), 6f);
 
                 bool prevEnabled = GUI.enabled;
-                GUI.enabled = false;
+                if (paletteActive) GUI.enabled = false;
+                float scaleGroupLeftX = 0f;
                 try
                 {
                     float closeY = (TitleBarHeight - CloseBtnSize) * 0.5f;
                     var closeRect = new Rect(winW - CloseBtnSize - 14f, closeY, CloseBtnSize, CloseBtnSize);
-                    float scaleGroupLeftX = SkinSyncUiBridge.DrawTitleScaleGroup(__instance, closeRect.x - 14f);
+                    scaleGroupLeftX = SkinSyncUiBridge.DrawTitleScaleGroup(__instance, closeRect.x - 14f);
 
                     float titleY = (TitleBarHeight - 52f) * 0.5f;
                     float titleW = Mathf.Max(160f, scaleGroupLeftX - 28f - 16f);
@@ -120,7 +122,12 @@ namespace SkinSyncExtra.Patches
                         SkinSyncUiBridge.CoreT("app.name"),
                         SkinSyncUiBridge.HeaderStyle);
 
-                    GUI.Button(closeRect, GUIContent.none, SkinSyncUiBridge.ButtonStyle);
+                    if (GUI.Button(closeRect, GUIContent.none, SkinSyncUiBridge.ButtonStyle))
+                    {
+                        SkinSyncUiBridge.ClearTextFocus();
+                        SkinSyncUiBridge.ClosePanel(__instance);
+                        GUIUtility.ExitGUI();
+                    }
                     SkinSyncUiBridge.DrawBorder(closeRect, 4f);
                     SkinSyncUiBridge.DrawCloseX(new Rect(closeRect.x + 13f, closeRect.y + 13f,
                         closeRect.width - 26f, closeRect.height - 26f), 5f);
@@ -147,15 +154,20 @@ namespace SkinSyncExtra.Patches
                     GUI.enabled = prevEnabled;
                 }
 
-                // 调色盘打开时不调用 GUI.DragWindow，防止主窗标题栏截走浮层顶栏的鼠标拖拽事件
-                ctrl.DrawWoundPaletteOverlay(new Rect(0f, 0f, winW, winH));
-            }
-            catch (ExitGUIException)
-            {
-                throw;
+                if (paletteActive)
+                {
+                    // 调色盘打开时不调用 GUI.DragWindow，防止主窗标题栏截走浮层顶栏的鼠标拖拽事件
+                    ctrl.DrawWoundPaletteOverlay(new Rect(0f, 0f, winW, winH));
+                }
+                else
+                {
+                    // 拖拽区必须在缩放控件左边缘之前截止，防止覆盖缩放按钮与关闭按钮抢走点击事件
+                    GUI.DragWindow(new Rect(0f, 0f, Mathf.Max(80f, scaleGroupLeftX - 8f), TitleBarHeight));
+                }
             }
             catch (Exception ex)
             {
+                if (ex is ExitGUIException) throw;
                 ExtraLog.Warning($"SkinSyncUiPatches.DrawContent 异常：{ex}");
                 ctrl.CloseWoundPalette();
                 SkinSyncUiBridge.ClosePanel(__instance);

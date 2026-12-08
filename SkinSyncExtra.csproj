@@ -6,7 +6,7 @@
     <RootNamespace>SkinSyncExtra</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Description>Casualties Unknown — SkinSync 独立视觉与台词扩展模组（主界面/选角立绘自动组装、医疗面板剪影与调色盘、角色台词配置与联机同步）</Description>
 
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
