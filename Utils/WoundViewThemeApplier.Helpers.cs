@@ -160,13 +160,22 @@ namespace SkinSyncExtra
         internal static string DetectLimbSideSuffix(Image outer)
         {
             if (outer == null) return "";
-            string n = outer.gameObject.name ?? "";
+            RectTransform rt = outer.rectTransform;
+            float x = rt != null ? rt.anchoredPosition.x : 0f;
+            float scaleX = rt != null ? rt.localScale.x : 1f;
+            return ResolveLimbSideSuffix(x, scaleX, outer.gameObject.name);
+        }
+
+        /// <summary>按屏幕左右位置与镜像缩放判定配对肢体侧别（左半侧 L / 右半侧 R），规避原版场景解剖命名与 (1)/(2) 复制名导致的左右错配。</summary>
+        internal static string ResolveLimbSideSuffix(float anchoredX, float localScaleX, string objName)
+        {
+            if (Mathf.Abs(anchoredX) > 8f) return anchoredX < 0f ? "L" : "R";
+            if (localScaleX < -0.1f) return "R";
+            string n = objName ?? "";
             if (n.EndsWith("L", StringComparison.Ordinal) || n.IndexOf("Left", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "L";
             if (n.EndsWith("R", StringComparison.Ordinal) || n.IndexOf("Right", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "R";
-            float x = outer.rectTransform.anchoredPosition.x;
-            if (Mathf.Abs(x) > 8f) return x < 0f ? "L" : "R";
             return "";
         }
 

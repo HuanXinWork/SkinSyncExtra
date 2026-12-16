@@ -299,10 +299,14 @@ namespace SkinSyncExtra
                 }
             }
 
-            // 兼容游戏社区中文包（如 wiki-translations-official-*）及简写语言码 zh/en
+            // 兼容游戏社区中文包（如 wiki-translations-official-*）、简写语言码 zh/cn/en 及中文名语言文件
             bool isChinese = norm.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                || norm.Equals("cn", StringComparison.OrdinalIgnoreCase)
+                || norm.StartsWith("cn-", StringComparison.OrdinalIgnoreCase)
+                || norm.StartsWith("cn_", StringComparison.OrdinalIgnoreCase)
                 || norm.IndexOf("chinese", StringComparison.OrdinalIgnoreCase) >= 0
-                || norm.IndexOf("wiki-translations", StringComparison.OrdinalIgnoreCase) >= 0;
+                || norm.IndexOf("wiki-translations", StringComparison.OrdinalIgnoreCase) >= 0
+                || norm.IndexOf("中文", StringComparison.Ordinal) >= 0;
             string prefix = isChinese ? "zh" : (norm.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : null);
             if (prefix != null)
             {

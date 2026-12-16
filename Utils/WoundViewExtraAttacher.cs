@@ -338,31 +338,36 @@ namespace SkinSyncExtra
 
                 if (useCustom && custom != null)
                 {
+                    if (img == thoraxOuter && img.sprite != custom && _origAlphaHitThresholds.TryGetValue(id, out float prevOrig))
+                    {
+                        // 切换胸廓贴图前先在原可读精灵上还原穿透阈值，避免 Unity 在非可读纹理上报错或警告
+                        TrySetAlphaHitThreshold(img, prevOrig);
+                        _origAlphaHitThresholds.Remove(id);
+                    }
                     if (img.sprite != custom) img.sprite = custom;
                     SkinSyncBridge.WoundFitToStock(img, stockSize, stockSprite, custom, hasData ? data.BaseSizes : null);
-                    // 扩边后的胸廓翅膀外框开启像素级透明区点击穿透，确保头部与双臂点击热区不被透明留白拦截
-                    if (img == thoraxOuter)
+                    // 仅对 CPU 可读且非 Crunch 压缩的扩边胸廓外框（如自动生成翅膀图）开启像素级透明区点击穿透；
+                    // 磁盘自定义图已释放 CPU 副本（isReadable=false），对不可读精灵写 alphaHitTestMinimumThreshold 会直接抛 InvalidOperationException
+                    if (img == thoraxOuter && SupportsAlphaHitTest(custom))
                     {
                         if (!_origAlphaHitThresholds.ContainsKey(id))
                         {
                             _origAlphaHitThresholds[id] = img.alphaHitTestMinimumThreshold;
                         }
-                        img.alphaHitTestMinimumThreshold = custom.texture != null && custom.texture.isReadable
-                            ? 0.2f
-                            : _origAlphaHitThresholds[id];
+                        TrySetAlphaHitThreshold(img, 0.2f);
                     }
                     if (img == headOuter) appliedHeadOuter = custom;
                     else if (img == headInner) appliedHeadInner = custom;
                 }
                 else if (customSprites.Contains(img.sprite))
                 {
-                    img.sprite = stockSprite;
-                    img.rectTransform.sizeDelta = stockSize;
                     if (img == thoraxOuter && _origAlphaHitThresholds.TryGetValue(id, out float origThreshold))
                     {
-                        img.alphaHitTestMinimumThreshold = origThreshold;
+                        TrySetAlphaHitThreshold(img, origThreshold);
                         _origAlphaHitThresholds.Remove(id);
                     }
+                    img.sprite = stockSprite;
+                    img.rectTransform.sizeDelta = stockSize;
                 }
             }
 
@@ -375,6 +380,33 @@ namespace SkinSyncExtra
 
                 if (hasData && TryResolveSprite(data, charType, stockSr.name, "", out Sprite customSr)) sr.sprite = customSr;
                 else if (customSprites.Contains(sr.sprite)) sr.sprite = stockSr;
+            }
+        }
+
+        internal static bool SupportsAlphaHitTestFormat(bool isReadable, TextureFormat format)
+        {
+            if (!isReadable) return false;
+            return format != TextureFormat.DXT1Crunched
+                && format != TextureFormat.DXT5Crunched
+                && format != TextureFormat.ETC_RGB4Crunched
+                && format != TextureFormat.ETC2_RGBA8Crunched;
+        }
+
+        private static bool SupportsAlphaHitTest(Sprite sp)
+            => sp != null && sp.texture != null && SupportsAlphaHitTestFormat(sp.texture.isReadable, sp.texture.format);
+
+        private static void TrySetAlphaHitThreshold(Image img, float threshold)
+        {
+            if (img == null) return;
+            if (Mathf.Abs(img.alphaHitTestMinimumThreshold - threshold) <= 0.0001f) return;
+            if (img.sprite != null && !SupportsAlphaHitTest(img.sprite)) return;
+            try
+            {
+                img.alphaHitTestMinimumThreshold = threshold;
+            }
+            catch (Exception ex)
+            {
+                ExtraLog.Warning($"WoundView: 设置 alphaHitTestMinimumThreshold 失败（已忽略）：{ex.Message}");
             }
         }
 

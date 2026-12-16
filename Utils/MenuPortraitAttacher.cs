@@ -38,16 +38,19 @@ namespace SkinSyncExtra
             public Sprite OrigOutlineSprite;
             public bool OrigOutlineEnabled;
             public bool OrigOutlinePreserveAspect;
+            public Vector2 OrigOutlineAnchoredPos;
             public Vector3 OrigOutlineLocalScale;
             public Sprite OrigShineSprite;
             public bool OrigShineEnabled;
             public bool OrigShinePreserveAspect;
+            public Vector2 OrigShineAnchoredPos;
             public Vector3 OrigShineLocalScale;
             public Vector3 OrigTextLocalPos;
             public bool HasTextPos;
-            public Vector2 AppliedImageOffset;
-            public Vector2 AppliedOutlineOffset;
-            public Vector2 AppliedShineOffset;
+            // 仅当偏移直接写入 anchoredPosition（而非 Parallax.originalPos）时记录，供 MenuParallax.Start 后扣减防双重抵消
+            public Vector2 AppliedImageDirectOffset;
+            public Vector2 AppliedOutlineDirectOffset;
+            public Vector2 AppliedShineDirectOffset;
         }
 
         private sealed class ImageBaseline
@@ -93,7 +96,8 @@ namespace SkinSyncExtra
         internal static void OnParallaxStarted(MenuParallax parallax)
         {
             if (parallax == null || parallax.parallax == null || parallax.parallax.layers == null) return;
-            CaptureParallaxBaselines(parallax);
+            // MenuParallax.Start 刚将各层 originalPos 重写为实际 anchoredPosition，覆盖刷新基线以取代 Start 前的默认值
+            CaptureParallaxBaselines(parallax, overwrite: true);
 
             var blink = UnityEngine.Object.FindObjectOfType<MenuExperimentBlink>();
             // 仅当 MenuExperimentBlink.Start 已完成时才同步偏移，避免抢跑快照未按 lastchar 初始化的 sprites
@@ -219,10 +223,12 @@ namespace SkinSyncExtra
                 OrigOutlineSprite = blink.outline != null ? blink.outline.sprite : null,
                 OrigOutlineEnabled = blink.outline != null && blink.outline.enabled,
                 OrigOutlinePreserveAspect = blink.outline != null && blink.outline.preserveAspect,
+                OrigOutlineAnchoredPos = blink.outline != null ? blink.outline.rectTransform.anchoredPosition : Vector2.zero,
                 OrigOutlineLocalScale = blink.outline != null ? blink.outline.rectTransform.localScale : Vector3.one,
                 OrigShineSprite = blink.shine != null ? blink.shine.sprite : null,
                 OrigShineEnabled = blink.shine != null && blink.shine.enabled,
                 OrigShinePreserveAspect = blink.shine != null && blink.shine.preserveAspect,
+                OrigShineAnchoredPos = blink.shine != null ? blink.shine.rectTransform.anchoredPosition : Vector2.zero,
                 OrigShineLocalScale = blink.shine != null ? blink.shine.rectTransform.localScale : Vector3.one,
                 HasTextPos = blink.text != null,
                 OrigTextLocalPos = blink.text != null ? blink.text.localPosition : Vector3.zero,
@@ -305,8 +311,11 @@ namespace SkinSyncExtra
             }
 
             bool changed = false;
+            bool portraitTransformApplied = false;
             var img = blink.GetComponent<Image>();
             var offset = new Vector2(resolved.PortraitOffsetX, resolved.PortraitOffsetY);
+            bool outlineIsChild = img != null && blink.outline != null && blink.outline.transform.IsChildOf(img.transform);
+            bool shineIsChild = img != null && blink.shine != null && blink.shine.transform.IsChildOf(img.transform);
 
             if (sp0 != null && img != null)
             {
@@ -321,8 +330,9 @@ namespace SkinSyncExtra
                 {
                     img.preserveAspect = resolved.PreserveAspect;
                     img.rectTransform.localScale = baseline.OrigImageLocalScale * resolved.PortraitScale;
-                    ApplyLayerOffset(img.rectTransform, baseline.OrigImageAnchoredPos, offset);
-                    baseline.AppliedImageOffset = offset;
+                    bool wroteDirect = ApplyLayerOffset(img.rectTransform, baseline.OrigImageAnchoredPos, offset);
+                    baseline.AppliedImageDirectOffset = wroteDirect ? offset : Vector2.zero;
+                    portraitTransformApplied = true;
                 }
                 else
                 {
@@ -340,9 +350,13 @@ namespace SkinSyncExtra
                     if (usedCustomPortrait)
                     {
                         blink.outline.preserveAspect = resolved.PreserveAspect;
-                        blink.outline.rectTransform.localScale = baseline.OrigOutlineLocalScale * resolved.PortraitScale;
-                        ApplyLayerOffset(blink.outline.rectTransform, blink.outline.rectTransform.anchoredPosition, offset);
-                        baseline.AppliedOutlineOffset = offset;
+                        // level0 中 Overlay 是 Experiment 的直接子节点，父节点已承载缩放与偏移，子节点不可重复叠加
+                        if (ShouldApplyIndependentLayerTransform(outlineIsChild, portraitTransformApplied))
+                        {
+                            blink.outline.rectTransform.localScale = baseline.OrigOutlineLocalScale * resolved.PortraitScale;
+                            bool wroteDirect = ApplyLayerOffset(blink.outline.rectTransform, baseline.OrigOutlineAnchoredPos, offset);
+                            baseline.AppliedOutlineDirectOffset = wroteDirect ? offset : Vector2.zero;
+                        }
                     }
                     else
                     {
@@ -363,9 +377,12 @@ namespace SkinSyncExtra
                     blink.shine.sprite = spShine;
                     blink.shine.enabled = true;
                     blink.shine.preserveAspect = resolved.PreserveAspect;
-                    blink.shine.rectTransform.localScale = baseline.OrigShineLocalScale * resolved.PortraitScale;
-                    ApplyLayerOffset(blink.shine.rectTransform, blink.shine.rectTransform.anchoredPosition, offset);
-                    baseline.AppliedShineOffset = offset;
+                    if (ShouldApplyIndependentLayerTransform(shineIsChild, portraitTransformApplied))
+                    {
+                        blink.shine.rectTransform.localScale = baseline.OrigShineLocalScale * resolved.PortraitScale;
+                        bool wroteDirect = ApplyLayerOffset(blink.shine.rectTransform, baseline.OrigShineAnchoredPos, offset);
+                        baseline.AppliedShineDirectOffset = wroteDirect ? offset : Vector2.zero;
+                    }
                     changed = true;
                 }
                 else if ((usedCustomPortrait && resolved.HideOriginalShine) || usedAutoPortrait)
@@ -410,7 +427,7 @@ namespace SkinSyncExtra
                 blink.outline.enabled = b.OrigOutlineEnabled;
                 blink.outline.preserveAspect = b.OrigOutlinePreserveAspect;
                 blink.outline.rectTransform.localScale = b.OrigOutlineLocalScale;
-                RestoreLayerOffset(blink.outline.rectTransform, null);
+                RestoreLayerOffset(blink.outline.rectTransform, b.OrigOutlineAnchoredPos);
             }
             if (blink.shine != null)
             {
@@ -418,15 +435,15 @@ namespace SkinSyncExtra
                 blink.shine.enabled = b.OrigShineEnabled;
                 blink.shine.preserveAspect = b.OrigShinePreserveAspect;
                 blink.shine.rectTransform.localScale = b.OrigShineLocalScale;
-                RestoreLayerOffset(blink.shine.rectTransform, null);
+                RestoreLayerOffset(blink.shine.rectTransform, b.OrigShineAnchoredPos);
             }
             if (blink.text != null && b.HasTextPos)
             {
                 blink.text.localPosition = b.OrigTextLocalPos;
             }
-            b.AppliedImageOffset = Vector2.zero;
-            b.AppliedOutlineOffset = Vector2.zero;
-            b.AppliedShineOffset = Vector2.zero;
+            b.AppliedImageDirectOffset = Vector2.zero;
+            b.AppliedOutlineDirectOffset = Vector2.zero;
+            b.AppliedShineDirectOffset = Vector2.zero;
         }
 
         private static bool ApplyToPreRunImages(PreRunScript pre, string skinId)
@@ -457,11 +474,16 @@ namespace SkinSyncExtra
                     : null;
 
                 bool customInnerReplaced = false;
+                bool customFrameReplaced = false;
                 SkinAutoArtGenerator.GeneratedSelectPair autoPair = null;
-                if (pre.charInnerImages != null && i < pre.charInnerImages.Count && pre.charInnerImages[i] != null)
+                var innerImg = pre.charInnerImages != null && i < pre.charInnerImages.Count ? pre.charInnerImages[i] : null;
+                var frameImg = pre.charImages != null && i < pre.charImages.Count ? pre.charImages[i] : null;
+                var innerBaseRec = baseline.CharInnerImages != null && i < baseline.CharInnerImages.Length ? baseline.CharInnerImages[i] : null;
+                var frameBaseRec = baseline.CharImages != null && i < baseline.CharImages.Length ? baseline.CharImages[i] : null;
+                bool innerIsChildOfFrame = innerImg != null && frameImg != null && innerImg.transform.IsChildOf(frameImg.transform);
+
+                if (innerImg != null)
                 {
-                    var innerImg = pre.charInnerImages[i];
-                    var baseRec = baseline.CharInnerImages != null && i < baseline.CharInnerImages.Length ? baseline.CharInnerImages[i] : null;
                     if (!string.IsNullOrEmpty(spInnerPath))
                     {
                         var sp = LoadMenuSprite(spInnerPath, resolved.PointFilter);
@@ -469,11 +491,6 @@ namespace SkinSyncExtra
                         {
                             innerImg.sprite = sp;
                             innerImg.preserveAspect = resolved.SelectPreserveAspect;
-                            if (baseRec != null)
-                            {
-                                innerImg.rectTransform.localScale = baseRec.LocalScale * resolved.SelectScale;
-                                innerImg.rectTransform.anchoredPosition = baseRec.AnchoredPos + new Vector2(resolved.SelectOffsetX, resolved.SelectOffsetY);
-                            }
                             customInnerReplaced = true;
                             changed = true;
                         }
@@ -490,22 +507,16 @@ namespace SkinSyncExtra
                     }
                 }
 
-                if (pre.charImages != null && i < pre.charImages.Count && pre.charImages[i] != null)
+                if (frameImg != null)
                 {
-                    var frameImg = pre.charImages[i];
                     if (!string.IsNullOrEmpty(spFramePath))
                     {
                         var sp = LoadMenuSprite(spFramePath, resolved.PointFilter);
                         if (sp != null)
                         {
-                            var baseRec = baseline.CharImages != null && i < baseline.CharImages.Length ? baseline.CharImages[i] : null;
                             frameImg.sprite = sp;
                             frameImg.preserveAspect = resolved.SelectPreserveAspect;
-                            if (baseRec != null)
-                            {
-                                frameImg.rectTransform.localScale = baseRec.LocalScale * resolved.SelectScale;
-                                frameImg.rectTransform.anchoredPosition = baseRec.AnchoredPos + new Vector2(resolved.SelectOffsetX, resolved.SelectOffsetY);
-                            }
+                            customFrameReplaced = true;
                             changed = true;
                         }
                     }
@@ -519,6 +530,30 @@ namespace SkinSyncExtra
                         frameImg.sprite = autoPair.Frame;
                         frameImg.preserveAspect = true;
                         changed = true;
+                    }
+                }
+
+                var selectOffset = new Vector2(resolved.SelectOffsetX, resolved.SelectOffsetY);
+                if (innerIsChildOfFrame)
+                {
+                    // level0 中选角内图 Char*(1) 是白框 Char* 的子节点，仅对父节点应用一次缩放与偏移防止内图二次放大/错位
+                    if ((customInnerReplaced || customFrameReplaced) && frameBaseRec != null)
+                    {
+                        frameImg.rectTransform.localScale = frameBaseRec.LocalScale * resolved.SelectScale;
+                        frameImg.rectTransform.anchoredPosition = frameBaseRec.AnchoredPos + selectOffset;
+                    }
+                }
+                else
+                {
+                    if (customInnerReplaced && innerImg != null && innerBaseRec != null)
+                    {
+                        innerImg.rectTransform.localScale = innerBaseRec.LocalScale * resolved.SelectScale;
+                        innerImg.rectTransform.anchoredPosition = innerBaseRec.AnchoredPos + selectOffset;
+                    }
+                    if (customFrameReplaced && frameImg != null && frameBaseRec != null)
+                    {
+                        frameImg.rectTransform.localScale = frameBaseRec.LocalScale * resolved.SelectScale;
+                        frameImg.rectTransform.anchoredPosition = frameBaseRec.AnchoredPos + selectOffset;
                     }
                 }
             }
@@ -568,7 +603,13 @@ namespace SkinSyncExtra
             if (!string.IsNullOrEmpty(resolved.SelectQuirks)) TrySetTmpText(PreRunCharQuirksField?.GetValue(pre), resolved.SelectQuirks);
         }
 
-        private static void CaptureParallaxBaselines(MenuParallax parallax)
+        internal static bool ShouldApplyIndependentLayerTransform(bool isChildOfPrimary, bool primaryTransformApplied)
+            => !isChildOfPrimary || !primaryTransformApplied;
+
+        internal static Vector2 ComputeCorrectedParallaxBase(Vector2 parallaxCapturedPos, Vector2 appliedDirectOffset)
+            => parallaxCapturedPos - appliedDirectOffset;
+
+        private static void CaptureParallaxBaselines(MenuParallax parallax, bool overwrite = false)
         {
             var layers = parallax.parallax.layers;
             for (int i = 0; i < layers.Count; i++)
@@ -576,7 +617,7 @@ namespace SkinSyncExtra
                 var layer = layers[i];
                 if (layer == null || layer.reference == null) continue;
                 int id = layer.reference.GetInstanceID();
-                if (!_parallaxBasePos.ContainsKey(id)) _parallaxBasePos[id] = layer.originalPos;
+                if (overwrite || !_parallaxBasePos.ContainsKey(id)) _parallaxBasePos[id] = layer.originalPos;
             }
         }
 
@@ -584,21 +625,25 @@ namespace SkinSyncExtra
         {
             if (blink == null || !_blinkBaselines.TryGetValue(blink.GetInstanceID(), out var b)) return;
             var img = blink.GetComponent<Image>();
-            SubtractAppliedOffset(img != null ? img.rectTransform : null, b.AppliedImageOffset);
-            SubtractAppliedOffset(blink.outline != null ? blink.outline.rectTransform : null, b.AppliedOutlineOffset);
-            SubtractAppliedOffset(blink.shine != null ? blink.shine.rectTransform : null, b.AppliedShineOffset);
+            SubtractAppliedOffset(img != null ? img.rectTransform : null, b.AppliedImageDirectOffset);
+            SubtractAppliedOffset(blink.outline != null ? blink.outline.rectTransform : null, b.AppliedOutlineDirectOffset);
+            SubtractAppliedOffset(blink.shine != null ? blink.shine.rectTransform : null, b.AppliedShineDirectOffset);
         }
 
-        private static void SubtractAppliedOffset(RectTransform rt, Vector2 appliedOffset)
+        private static void SubtractAppliedOffset(RectTransform rt, Vector2 appliedDirectOffset)
         {
-            if (rt == null || appliedOffset == Vector2.zero) return;
+            if (rt == null || appliedDirectOffset == Vector2.zero) return;
             int id = rt.GetInstanceID();
-            if (_parallaxBasePos.TryGetValue(id, out var recorded)) _parallaxBasePos[id] = recorded - appliedOffset;
+            if (_parallaxBasePos.TryGetValue(id, out var recorded))
+            {
+                _parallaxBasePos[id] = ComputeCorrectedParallaxBase(recorded, appliedDirectOffset);
+            }
         }
 
-        private static void ApplyLayerOffset(RectTransform rt, Vector2 fallbackOrigin, Vector2 offset)
+        /// <summary>应用图层偏移；若直接改写了 anchoredPosition（未命中 Parallax 层）则返回 true，供视差启动后修正基线。</summary>
+        private static bool ApplyLayerOffset(RectTransform rt, Vector2 fallbackOrigin, Vector2 offset)
         {
-            if (rt == null) return;
+            if (rt == null) return false;
             var parallax = MenuParallax.instance;
             if (parallax != null && parallax.parallax != null && parallax.parallax.layers != null)
             {
@@ -612,10 +657,11 @@ namespace SkinSyncExtra
                     Vector2 basePos = _parallaxBasePos.TryGetValue(id, out var cached) ? cached : layer.originalPos;
                     _parallaxBasePos[id] = basePos;
                     layer.originalPos = basePos + offset;
-                    return;
+                    return false;
                 }
             }
             rt.anchoredPosition = fallbackOrigin + offset;
+            return true;
         }
 
         private static void RestoreLayerOffset(RectTransform rt, Vector2? fallbackOrigin)
